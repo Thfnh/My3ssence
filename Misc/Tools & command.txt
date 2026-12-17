@@ -1,4 +1,5 @@
 - nmap
+- fping
 - nikto
 - rustscan 
 

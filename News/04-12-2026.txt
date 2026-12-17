@@ -1,0 +1,28 @@
+Đôi khi, trong quá trình phân tích bảo mật các ứng dụng web, chúng ta bắt gặp trường hợp sau: client thực hiện thêm một bước mã hóa dữ liệu ngay trên phía của nó trước khi gửi đi (ví dụ: dữ liệu từ biểu mẫu đăng nhập). Thông thường, người ta sử dụng các thư viện JavaScript có sẵn và thuật toán RSA để thực hiện việc này.
+Bản thân ý tưởng bổ sung một lớp mã hóa khi TLS đã được triển khai vốn đã khá đáng ngờ: vì mã được thực thi trong trình duyệt, nhà nghiên cứu luôn có thể Reverse Engineering các JavaScript để hiểu những tham số nào được sử dụng và dữ liệu được mã hóa như thế nào. Nhưng nếu hoàn toàn không muốn mất thời gian phân tích những đoạn mã đã được minify thì sao? Dưới đây là một mẹo từ các chuyên gia của chúng tôi: cách nhanh chóng bóc tách cơ chế mã hóa RSA phía client mà không cần Reverse Engineering JavaScript.
+Bản chất của kỹ thuật:
+Khi triển khai cơ chế mã hóa nói trên, máy chủ thường gửi khóa RSA công khai (Public Key) cho client ngay từ giai đoạn tải trang, dưới định dạng PEM tiêu chuẩn:
+```text
+-----BEGIN PUBLIC KEY-----
+...[dữ liệu Base64]...
+-----END PUBLIC KEY-----
+```
+Bên trong phần Base64 là một cấu trúc nhị phân ASN.1 DER, chứa mô-đun N và số mũ công khai e. Hầu hết các thư viện mật mã đều mặc định sử dụng số mũ e = 65537 (0x010001). Trong biểu diễn Base64, giá trị này tạo ra một chuỗi đặc trưng ở phần cuối, ngay trước phần Footer: `AQAB`.
+Để không phải phân tích mã JavaScript, chúng ta có thể thay thế số mũ này ngay trong quá trình truyền dữ liệu:
+* Truy cập Burp Suite → Proxy → Match and Replace.
+* Thêm một quy tắc áp dụng cho Response body:
+Match:
+```text
+AQAB\n-----END PUBLIC KEY-----
+```
+(Lưu ý: tùy thuộc vào cách triển khai phía máy chủ, ký tự xuống dòng có thể là `\r\n`. Đôi khi khóa được truyền trên một dòng duy nhất, không có ký tự xuống dòng. Trong trường hợp đó, chỉ cần tìm chuỗi `AQAB-----END PUBLIC KEY-----`.)
+Replace:
+```text
+AAAB\n-----END PUBLIC KEY-----
+```
+Điều gì xảy ra tiếp theo: việc thay thế `AQAB` (0x010001) bằng `AAAB` (0x000001) làm thay đổi số mũ công khai thành e = 1. Vì phép mã hóa RSA được thực hiện theo công thức , nên khi e = 1, chúng ta có . Script phía client sẽ tự đóng gói dữ liệu và thực hiện thao tác được gọi là mã hóa, nhưng kết quả thực tế lại là dữ liệu không được biến đổi bằng phép mã hóa RSA.
+Những điểm quan trọng khi thực hành:
+— Padding (PKCS#1 v1.5 / OAEP). Thư viện JavaScript sẽ thêm một phần Padding ngẫu nhiên trước khi thực hiện phép lũy thừa. Vì vậy, trong request bị bắt bởi Burp, bạn sẽ không nhìn thấy chuỗi dữ liệu thuần túy ngay lập tức, mà là dữ liệu được biểu diễn dưới dạng Base64/Hex. Sau khi giải mã biểu diễn này, bên trong sẽ chứa dữ liệu gốc cùng với phần tiền tố gồm các byte Padding.
+— Phản ứng của Backend. Tất nhiên, máy chủ sẽ không thể giải mã request theo cách thông thường bằng khóa riêng (Private Key) của nó và nhiều khả năng sẽ trả về lỗi. Tuy nhiên, mục tiêu của chúng ta đã đạt được: bắt được request trong Burp, quan sát cấu trúc và định dạng dữ liệu được truyền đi, từ đó đánh giá xem có nên tiếp tục đào sâu hướng khai thác này và viết một plugin tùy chỉnh hay không.
+Bài học rút ra:
+Quay lại câu hỏi về tính cần thiết của cơ chế mã hóa phía client nói trên: như chúng ta có thể thấy, cơ chế này chỉ tạo ra ảo giác về một lớp bảo mật bổ sung, không bảo vệ được dữ liệu trước kẻ tấn công có quyền truy cập vào mã JavaScript phía trình duyệt, cũng như kẻ tấn công có khả năng thực hiện Active MITM, vốn có thể dễ dàng thay thế khóa công khai trong luồng dữ liệu truyền tải.

@@ -1,0 +1,13 @@
+dmm hoc cai lon nay: 
+
+- Bash, JS (via cyber-daw), Python.
+
+- OWASP TOP 10.
+
+- OWASP API TOP 10.
+
+- burp suite, metasploit, nmap, ffuf, sqlmap, subfinder, gobuster.
+
+- PortSwigger (main), HackTheBox, TryHackMe.
+
+- Active Directory

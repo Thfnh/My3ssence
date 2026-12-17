@@ -1,0 +1,1 @@
+<?php echo file_get_contents('/đường dẫn đến file cần đọc'); ?>
